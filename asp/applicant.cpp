@@ -1,49 +1,50 @@
 #include "applicant.h"
+
 #include <QJsonArray>
 #include <QSet>
 #include <QVariantMap>
 #include <QtMath>
-#include <utility>
 
-// ==========================================
-// Subject
-// ==========================================
+namespace {
 
-QString Subject::examTypeToString(ExamType type)
+bool isStateLanguageSubject(const QString &subjectName)
 {
-    return (type == CT) ? QStringLiteral("CT") : QStringLiteral("CE");
+    const QString s = subjectName.trimmed().toLower();
+    return s == QStringLiteral("русский") || s == QStringLiteral("белорусский");
 }
 
-bool Subject::examTypeFromString(const QString &str, ExamType &outType)
+// Позиции 0 и 1 — ЦЭ, позиция 2 — ЦТ
+QString examTypeForIndex(int index)
 {
-    const QString normalized = str.trimmed().toUpper();
-    if (normalized == QStringLiteral("CE") || normalized == QStringLiteral("ЦЭ")) {
-        outType = CE;
-        return true;
-    }
-    if (normalized == QStringLiteral("CT") || normalized == QStringLiteral("ЦТ")) {
-        outType = CT;
-        return true;
-    }
-    return false;
+    return index < 2 ? QStringLiteral("CE") : QStringLiteral("CT");
 }
+
+bool examTypeMatches(const QString &str, int index)
+{
+    const QString s = str.trimmed().toUpper();
+    if (index < 2)
+        return s == QStringLiteral("CE") || s == QStringLiteral("ЦЭ");
+    return s == QStringLiteral("CT") || s == QStringLiteral("ЦТ");
+}
+
+} // namespace
 
 // ==========================================
 // Applicant
 // ==========================================
 
 Applicant::Applicant(QObject *parent)
-    : QObject(parent), m_gpa(0.0)
+    : QObject(parent)
 {
 }
 
 void Applicant::setFullName(const QString &val)
 {
     const QString trimmed = val.trimmed();
-    if (m_fullName == trimmed)
+    if (m_name == trimmed)
         return;
 
-    m_fullName = trimmed;
+    m_name = trimmed;
     emit fullNameChanged();
 }
 
@@ -54,24 +55,48 @@ void Applicant::setGPA(qreal points)
         return;
     }
 
-    if (qFuzzyCompare(m_gpa + 1.0, points + 1.0))
+    const float value = static_cast<float>(points);
+    if (qFuzzyCompare(m_gpa + 1.0f, value + 1.0f))
         return;
 
-    m_gpa = points;
+    m_gpa = value;
     emit gpaChanged();
+}
+
+void Applicant::setPreferredRegion(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_region == trimmed)
+        return;
+
+    m_region = trimmed;
+    emit preferredRegionChanged();
+}
+
+void Applicant::setPreferredCity(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_city == trimmed)
+        return;
+
+    m_city = trimmed;
+    emit preferredCityChanged();
 }
 
 qint32 Applicant::getGPA100() const
 {
-    return qRound(m_gpa * 10.0);
+    return qRound(m_gpa * 10.0f);
 }
 
-QJsonObject Applicant::toJson()
+QJsonObject Applicant::toJson() const
 {
     QJsonObject obj;
-    obj.insert(QStringLiteral("fullName"), m_fullName);
-    obj.insert(QStringLiteral("gpa10"), m_gpa);
+    obj.insert(QStringLiteral("fullName"), m_name);
+    // float -> double даёт артефакты вроде 7.300000190734863, поэтому округляем
+    obj.insert(QStringLiteral("gpa10"), qRound(m_gpa * 100.0f) / 100.0);
     obj.insert(QStringLiteral("gpa100"), getGPA100());
+    obj.insert(QStringLiteral("preferredRegion"), m_region);
+    obj.insert(QStringLiteral("preferredCity"), m_city);
     return obj;
 }
 
@@ -84,52 +109,26 @@ CollegeApplicant::CollegeApplicant(QObject *parent)
 {
 }
 
-void CollegeApplicant::setDirection(const QString &val)
+void CollegeApplicant::setInterests(const QString &val)
 {
-    if (m_direction == val)
+    if (m_interests == val)
         return;
 
-    m_direction = val;
-    emit directionChanged();
+    m_interests = val;
+    emit interestsChanged();
 }
 
-void CollegeApplicant::setProfile(const QString &val)
+qint32 CollegeApplicant::countTotalScore() const
 {
-    if (m_profile == val)
-        return;
-
-    m_profile = val;
-    emit profileChanged();
+    return getGPA100();
 }
 
-void CollegeApplicant::setStudyForm(const QString &val)
-{
-    if (m_studyForm == val)
-        return;
-
-    m_studyForm = val;
-    emit studyFormChanged();
-}
-
-qint32 CollegeApplicant::countTotalScore()
-{
-    const qint32 total = getGPA100();
-    emit totalScoreCounted();
-    return total;
-}
-
-QJsonObject CollegeApplicant::toJson()
+QJsonObject CollegeApplicant::toJson() const
 {
     QJsonObject obj = Applicant::toJson();
     obj.insert(QStringLiteral("type"), QStringLiteral("college"));
+    obj.insert(QStringLiteral("interests"), m_interests);
     obj.insert(QStringLiteral("totalScore"), countTotalScore());
-
-    QJsonObject interests;
-    interests.insert(QStringLiteral("direction"), m_direction);
-    interests.insert(QStringLiteral("profile"), m_profile);
-    interests.insert(QStringLiteral("studyForm"), m_studyForm);
-
-    obj.insert(QStringLiteral("interests"), interests);
     return obj;
 }
 
@@ -142,136 +141,116 @@ UniversityApplicant::UniversityApplicant(QObject *parent)
 {
 }
 
-void UniversityApplicant::addSubject(const Subject &subject)
+void UniversityApplicant::setBudget(bool val)
 {
-    if (subject.subjectName.trimmed().isEmpty()) {
-        emit errorOccurred(tr("Название предмета не может быть пустым."));
+    if (m_budget == val)
         return;
-    }
-    if (subject.score < 0 || subject.score > 100) {
-        emit errorOccurred(tr("Балл за экзамен должен быть в диапазоне от 0 до 100."));
-        return;
-    }
 
-    for (const Subject &existing : std::as_const(subjects)) {
-        if (existing.subjectName.compare(subject.subjectName, Qt::CaseInsensitive) == 0) {
-            emit errorOccurred(tr("Предмет «%1» уже добавлен. Предметы не должны повторяться.")
-                                   .arg(subject.subjectName));
-            return;
-        }
-    }
-
-    subjects.append(subject);
-    emit examsChanged();
+    m_budget = val;
+    emit budgetChanged();
 }
 
-bool UniversityApplicant::addExam(const QString &subjectName, qint32 score, const QString &examType)
+QString UniversityApplicant::validate(const Subject *subjects)
 {
-    Subject::ExamType parsedType = Subject::CE;
-    if (!Subject::examTypeFromString(examType, parsedType)) {
-        emit errorOccurred(tr("Некорректный тип экзамена: %1. Ожидается CE или CT.").arg(examType));
-        return false;
+    QSet<QString> seen;
+
+    for (int i = 0; i < SubjectCount; ++i) {
+        const QString name = subjects[i].m_subject_name.trimmed();
+
+        if (name.isEmpty())
+            return tr("У всех экзаменов должен быть выбран предмет.");
+        if (subjects[i].m_subject_score < 0 || subjects[i].m_subject_score > 100)
+            return tr("Балл по предмету «%1» должен быть от 0 до 100.").arg(name);
+
+        const QString key = name.toLower();
+        if (seen.contains(key))
+            return tr("Предметы экзаменов не должны повторяться (дублируется «%1»).").arg(name);
+        seen.insert(key);
     }
 
-    const int countBefore = subjects.size();
-    addSubject(Subject(subjectName.trimmed(), score, parsedType));
-    return subjects.size() > countBefore;
-}
+    const bool lang0 = isStateLanguageSubject(subjects[0].m_subject_name);
+    const bool lang1 = isStateLanguageSubject(subjects[1].m_subject_name);
+    const bool lang2 = isStateLanguageSubject(subjects[2].m_subject_name);
 
-namespace {
-bool isStateLanguageSubject(const QString &subjectName)
-{
-    const QString s = subjectName.trimmed().toLower();
-    return s == QStringLiteral("русский") || s == QStringLiteral("белорусский");
-}
+    if (lang2)
+        return tr("Русский и белорусский языки сдаются в рамках ЦЭ, а не ЦТ.");
+    if (lang0 == lang1)
+        return tr("Один из экзаменов ЦЭ должен быть Русский или Белорусский язык, а второй — профильный предмет.");
+
+    return QString();
 }
 
 bool UniversityApplicant::setExams(const QVariantList &examList)
 {
-    QList<Subject> validated;
-    QSet<QString> seenSubjects;
-    int ceCount = 0;
-    int ctCount = 0;
-    int ceLanguageCount = 0;
-
-    for (const QVariant &item : examList) {
-        const QVariantMap map = item.toMap();
-        const QString name = map.value(QStringLiteral("subject")).toString().trimmed();
-        bool scoreOk = false;
-        const qint32 score = map.value(QStringLiteral("score")).toInt(&scoreOk);
-        const QString typeStr = map.value(QStringLiteral("examType")).toString();
-
-        Subject::ExamType type = Subject::CE;
-        if (name.isEmpty()) {
-            emit errorOccurred(tr("Выберите все предметы для экзаменов."));
-            return false;
-        }
-        if (!scoreOk || score < 0 || score > 100) {
-            emit errorOccurred(tr("Балл по предмету «%1» должен быть от 0 до 100.").arg(name));
-            return false;
-        }
-        if (!Subject::examTypeFromString(typeStr, type)) {
-            emit errorOccurred(tr("Некорректный тип экзамена для предмета «%1».").arg(name));
-            return false;
-        }
-
-        const QString key = name.toLower();
-        if (seenSubjects.contains(key)) {
-            emit errorOccurred(tr("Предметы экзаменов не должны повторяться (дублируется «%1»).").arg(name));
-            return false;
-        }
-        seenSubjects.insert(key);
-
-        const bool isLang = isStateLanguageSubject(name);
-        if (type == Subject::CE) {
-            ++ceCount;
-            if (isLang)
-                ++ceLanguageCount;
-        } else {
-            if (isLang) {
-                emit errorOccurred(tr("Русский и белорусский языки сдаются в рамках ЦЭ, а не ЦТ."));
-                return false;
-            }
-            ++ctCount;
-        }
-
-        validated.append(Subject(name, score, type));
-    }
-
-    if (validated.size() != 3 || ceCount != 2 || ctCount != 1) {
+    if (examList.size() != SubjectCount) {
         emit errorOccurred(tr("Необходимо указать ровно 3 экзамена: 2 ЦЭ и 1 ЦТ."));
         return false;
     }
 
-    if (ceLanguageCount != 1) {
-        emit errorOccurred(tr("Один из экзаменов ЦЭ должен быть Русский или Белорусский язык, а второй — профильный предмет."));
+    Subject parsed[SubjectCount];
+
+    for (int i = 0; i < SubjectCount; ++i) {
+        const QVariantMap map = examList.at(i).toMap();
+        const QString name = map.value(QStringLiteral("subject")).toString().trimmed();
+
+        if (name.isEmpty()) {
+            emit errorOccurred(tr("Выберите все предметы для экзаменов."));
+            return false;
+        }
+
+        bool scoreOk = false;
+        const int score = map.value(QStringLiteral("score")).toInt(&scoreOk);
+        if (!scoreOk || score < 0 || score > 100) {
+            emit errorOccurred(tr("Балл по предмету «%1» должен быть от 0 до 100.").arg(name));
+            return false;
+        }
+
+        if (!examTypeMatches(map.value(QStringLiteral("examType")).toString(), i)) {
+            emit errorOccurred(tr("Необходимо указать ровно 3 экзамена: 2 ЦЭ и 1 ЦТ."));
+            return false;
+        }
+
+        parsed[i].m_subject_name = name;
+        parsed[i].m_subject_score = score;
+    }
+
+    const QString error = validate(parsed);
+    if (!error.isEmpty()) {
+        emit errorOccurred(error);
         return false;
     }
 
-    subjects = std::move(validated);
+    for (int i = 0; i < SubjectCount; ++i)
+        m_subjects[i] = parsed[i];
+
+    m_examsSet = true;
     emit examsChanged();
     return true;
 }
 
 void UniversityApplicant::clearExams()
 {
-    if (subjects.isEmpty())
+    if (!m_examsSet)
         return;
 
-    subjects.clear();
+    for (Subject &s : m_subjects)
+        s = Subject();
+
+    m_examsSet = false;
     emit examsChanged();
 }
 
 QVariantList UniversityApplicant::exams() const
 {
     QVariantList result;
-    result.reserve(subjects.size());
+    if (!m_examsSet)
+        return result;
 
-    for (const Subject &s : std::as_const(subjects)) {
+    for (int i = 0; i < SubjectCount; ++i) {
         QVariantMap map;
-        map.insert(QStringLiteral("subject"), s.subjectName);
-        map.insert(QStringLiteral("score"), s.score);
-        map.insert(QStringLiteral("examType"), Subject::examTypeToString(s.examType));
+        map.insert(QStringLiteral("subject"), m_subjects[i].m_subject_name);
+        map.insert(QStringLiteral("score"), m_subjects[i].m_subject_score);
+        map.insert(QStringLiteral("examType"), examTypeForIndex(i));
         result.append(map);
     }
     return result;
@@ -279,71 +258,31 @@ QVariantList UniversityApplicant::exams() const
 
 QString UniversityApplicant::validateExams() const
 {
-    if (subjects.size() != 3)
+    if (!m_examsSet)
         return tr("Необходимо указать ровно 3 экзамена: 2 ЦЭ и 1 ЦТ.");
 
-    QSet<QString> seen;
-    int ceCount = 0;
-    int ctCount = 0;
-    int ceLanguageCount = 0;
-
-    for (const Subject &s : std::as_const(subjects)) {
-        if (s.subjectName.trimmed().isEmpty())
-            return tr("У всех экзаменов должен быть выбран предмет.");
-        if (s.score < 0 || s.score > 100)
-            return tr("Баллы по всем экзаменам должны быть в диапазоне от 0 до 100.");
-
-        const QString key = s.subjectName.trimmed().toLower();
-        if (seen.contains(key))
-            return tr("Предметы экзаменов не должны повторяться.");
-        seen.insert(key);
-
-        const bool isLang = isStateLanguageSubject(s.subjectName);
-        if (s.examType == Subject::CE) {
-            ++ceCount;
-            if (isLang)
-                ++ceLanguageCount;
-        } else {
-            if (isLang)
-                return tr("Русский и белорусский языки не могут быть выбраны для ЦТ.");
-            ++ctCount;
-        }
-    }
-
-    if (ceCount != 2 || ctCount != 1)
-        return tr("Необходимо указать ровно 2 ЦЭ и 1 ЦТ.");
-
-    if (ceLanguageCount != 1)
-        return tr("Один из экзаменов ЦЭ должен быть Русский или Белорусский язык.");
-
-    return QString();
+    return validate(m_subjects);
 }
 
-qint32 UniversityApplicant::countTotalScore()
+qint32 UniversityApplicant::countTotalScore() const
 {
     qint32 total = getGPA100();
-    for (const Subject &s : std::as_const(subjects)) {
-        total += s.score;
-    }
-
-    emit totalScoreCounted();
+    for (const Subject &s : m_subjects)
+        total += s.m_subject_score;
     return total;
 }
 
-QJsonObject UniversityApplicant::toJson()
+QJsonObject UniversityApplicant::toJson() const
 {
     QJsonObject obj = Applicant::toJson();
     obj.insert(QStringLiteral("type"), QStringLiteral("university"));
-    obj.insert(QStringLiteral("budgetPriority"), true);
+    obj.insert(QStringLiteral("budgetPriority"), m_budget);
+    obj.insert(QStringLiteral("studyForm"), m_budget ? QStringLiteral("budget") : QStringLiteral("paid"));
 
     QJsonArray examsArray;
-    for (const Subject &s : std::as_const(subjects)) {
-        QJsonObject examObj;
-        examObj.insert(QStringLiteral("subject"), s.subjectName);
-        examObj.insert(QStringLiteral("score"), s.score);
-        examObj.insert(QStringLiteral("examType"), Subject::examTypeToString(s.examType));
-        examsArray.append(examObj);
-    }
+    const QVariantList examList = exams();
+    for (const QVariant &exam : examList)
+        examsArray.append(QJsonObject::fromVariantMap(exam.toMap()));
 
     obj.insert(QStringLiteral("exams"), examsArray);
     obj.insert(QStringLiteral("totalScore"), countTotalScore());
