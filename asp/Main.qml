@@ -23,6 +23,10 @@ ApplicationWindow {
         onErrorOccurred: (msg) => { root.validationError = msg }
     }
 
+    AdmissionMatcher {
+        id: matcher
+    }
+
     // Состояние UI
     property bool isUniversity: false
     property string savedFullName: ""
@@ -30,6 +34,7 @@ ApplicationWindow {
     property string validationError: ""
     property int lastCalculatedScore: 0
     property bool hasSearched: false
+    readonly property var currentApplicant: isUniversity ? universityApplicant : collegeApplicant
 
     // Выбранные города (ВУЗ) и регионы (ССУЗ)
     property var selectedUniversityCities: []
@@ -137,12 +142,6 @@ ApplicationWindow {
         ctSubjectCombo.currentIndex = restoredIndex >= 0 ? restoredIndex : 0
     }
 
-    // Проверка, относится ли предложение к бюджетной форме обучения
-    function isBudgetOffer(item) {
-        var info = (item.additionalInfo !== undefined ? String(item.additionalInfo) : "").toLowerCase()
-        return info.indexOf("бюджет") !== -1 || info.indexOf("budget") !== -1
-    }
-
     // Подписка на сигналы асинхронного сервиса рекомендаций
     Connections {
         target: recommendationService
@@ -154,29 +153,28 @@ ApplicationWindow {
 
             var items = []
             for (var i = 0; i < results.length; ++i) {
-                items.push(results[i])
+                var m = matcher.evaluate(root.currentApplicant, results[i])
+                if (matcher.isShown(m))
+                    items.push({ offer: results[i], match: m })
             }
-
-            // Для университета приоритет отдаётся выбранной форме обучения (бюджет / платно)
-            if (root.isUniversity) {
-                var preferBudget = uniStudyFormCombo.currentText.toLowerCase().indexOf("бюджет") !== -1
-                items.sort(function(a, b) {
-                    var aMatch = (root.isBudgetOffer(a) === preferBudget) ? 0 : 1
-                    var bMatch = (root.isBudgetOffer(b) === preferBudget) ? 0 : 1
-                    return aMatch - bMatch
-                })
-            }
+            items.sort(function(a, b) { return b.match - a.match })
 
             for (var j = 0; j < items.length; ++j) {
-                var item = items[j]
+                var o = items[j].offer
                 recommendationsModel.append({
-                    institutionName: item.institutionName !== undefined ? item.institutionName : "",
-                    specialty: item.specialty !== undefined ? item.specialty : "",
-                    city: item.city !== undefined ? item.city : "",
-                    passingScore: item.passingScore !== undefined ? item.passingScore : 0,
-                    additionalInfo: item.additionalInfo !== undefined ? item.additionalInfo : ""
+                    institutionName: o.institutionName !== undefined ? o.institutionName : "",
+                    specialty: o.specialty !== undefined ? o.specialty : "",
+                    city: o.city !== undefined ? o.city : "",
+                    region: o.region !== undefined ? o.region : "",
+                    passingScore: o.passingScore !== undefined ? o.passingScore : 0,
+                    additionalInfo: o.additionalInfo !== undefined ? o.additionalInfo : "",
+                    match: items[j].match,
+                    recommended: matcher.isRecommended(items[j].match)
                 })
             }
+
+            if (items.length === 0 && results.length > 0)
+                root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
         }
 
         function onErrorOccurred(errorMessage) {
@@ -225,21 +223,21 @@ ApplicationWindow {
         var payload = {}
 
         if (!root.isUniversity) {
-            if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
-                root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
-                return
-            }
+                    if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
+                        root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
+                        return
+                    }
 
-            collegeApplicant.fullName = fullName
-            collegeApplicant.gpa = gpaVal
-            collegeApplicant.direction = directionCombo.currentText
-            collegeApplicant.profile = profileCombo.currentText
-            collegeApplicant.studyForm = studyFormCombo.currentText
-            collegeApplicant.regions = root.selectedCollegeRegions
+                    collegeApplicant.fullName = fullName
+                    collegeApplicant.gpa = gpaVal
+                    collegeApplicant.direction = directionCombo.currentText
+                    collegeApplicant.profile = profileCombo.currentText
+                    collegeApplicant.budget = (studyFormCombo.currentIndex === 0)
+                    collegeApplicant.regions = root.selectedCollegeRegions
 
-            payload = collegeApplicant.toJson()
-            root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
-        } else {
+                    payload = collegeApplicant.toJson()
+                    root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
+                } else {
             if (!uniStudyFormCombo.currentText) {
                 root.validationError = qsTr("Выберите форму обучения.")
                 return
@@ -267,7 +265,7 @@ ApplicationWindow {
 
             universityApplicant.fullName = fullName
             universityApplicant.gpa = gpaVal
-            universityApplicant.studyForm = uniStudyFormCombo.currentText
+            universityApplicant.budget = (uniStudyFormCombo.currentIndex === 0)
             universityApplicant.cities = root.selectedUniversityCities
 
             var examsPayload = [
@@ -1077,7 +1075,7 @@ ApplicationWindow {
                 }
             }
 
-            // 2. ВКЛАДКА: ГЛАВНАЯ (форма подбора + выбор городов/регионов + результаты)
+            // 2. ВКЛАДКА: ГЛАВНАЯ (форма подбора + множественные флаги + результаты)
             ScrollView {
                 id: homeScroll
                 clip: true
@@ -1218,7 +1216,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // --- БЛОК КОЛЛЕДЖА: сфера интересов + регионы ---
+                                // --- БЛОК КОЛЛЕДЖА: сфера интересов + флаги регионов ---
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 10
@@ -1343,7 +1341,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // --- БЛОК УНИВЕРСИТЕТА: 2 ЦЭ + 1 ЦТ + форма обучения + города ---
+                                // --- БЛОК УНИВЕРСИТЕТА: 2 ЦЭ + 1 ЦТ + форма обучения + флаги городов ---
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 10
@@ -1458,7 +1456,7 @@ ApplicationWindow {
                                         StyledComboBox {
                                             id: uniStudyFormCombo
                                             Layout.fillWidth: true
-                                            model: AppConstants.studyForms
+                                            model: AppConstants.studyForms   // [0] Бюджет, [1] Платно
                                             currentIndex: 0
                                         }
                                     }
@@ -1670,9 +1668,9 @@ ApplicationWindow {
                                     delegate: Rectangle {
                                         Layout.fillWidth: true
                                         implicitHeight: offerCardColumn.implicitHeight + 24
-                                        color: "#fafafa"
-                                        border.color: "#dcdcdc"
-                                        border.width: 1
+                                        color: model.recommended ? "#eef7ee" : "#fafafa"
+                                        border.color: model.recommended ? "#2e7d32" : "#dcdcdc"
+                                        border.width: model.recommended ? 2 : 1
                                         radius: 6
                                         visible: !recommendationService.busy
 
@@ -1696,6 +1694,24 @@ ApplicationWindow {
                                                     color: "#34495e"
                                                     Layout.fillWidth: true
                                                     elide: Text.ElideRight
+                                                }
+
+                                                Rectangle {
+                                                    visible: model.recommended
+                                                    color: "#2e7d32"
+                                                    radius: 4
+                                                    implicitWidth: recText.implicitWidth + 14
+                                                    implicitHeight: recText.implicitHeight + 6
+
+                                                    Text {
+                                                        id: recText
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("★ Рекомендуем")
+                                                        color: "#ffffff"
+                                                        font.bold: true
+                                                        font.family: "Arial"
+                                                        font.pointSize: 10
+                                                    }
                                                 }
 
                                                 Rectangle {
@@ -1725,15 +1741,26 @@ ApplicationWindow {
                                                 wrapMode: Text.WordWrap
                                             }
 
+                                            Text {
+                                                text: qsTr("Город: %1").arg(model.region.length > 0 ? model.city + ", " + model.region : model.city)
+                                                font.family: "Arial"
+                                                font.pointSize: 11
+                                                color: "dimgray"
+                                                visible: model.city.length > 0
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                            }
+
                                             RowLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 12
 
                                                 Text {
-                                                    text: qsTr("Город: %1").arg(model.city)
+                                                    text: qsTr("Совпадение: %1%").arg(Math.round(model.match * 100))
                                                     font.family: "Arial"
                                                     font.pointSize: 11
-                                                    color: "dimgray"
+                                                    font.bold: true
+                                                    color: model.recommended ? "#2e7d32" : "dimgray"
                                                 }
 
                                                 Text {
