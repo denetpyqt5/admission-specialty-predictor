@@ -8,7 +8,7 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
-// Абстрактный класс
+// Абстрактный базовый класс абитуриента
 class Applicant : public QObject
 {
     Q_OBJECT
@@ -17,8 +17,7 @@ class Applicant : public QObject
 
     Q_PROPERTY(QString fullName READ getFullName WRITE setFullName NOTIFY fullNameChanged)
     Q_PROPERTY(qreal gpa READ getGPA WRITE setGPA NOTIFY gpaChanged)
-    Q_PROPERTY(QString preferredRegion READ preferredRegion WRITE setPreferredRegion NOTIFY preferredRegionChanged)
-    Q_PROPERTY(QString preferredCity READ preferredCity WRITE setPreferredCity NOTIFY preferredCityChanged)
+    Q_PROPERTY(bool budget READ budget WRITE setBudget NOTIFY budgetChanged)
 
 public:
     explicit Applicant(QObject *parent = nullptr);
@@ -34,12 +33,9 @@ public:
     // Средний балл в 100-балльной шкале
     qint32 getGPA100() const;
 
-    // Предпочтительное место учёбы (пустая строка = «любое»)
-    QString preferredRegion() const { return m_region; }
-    void setPreferredRegion(const QString &val);
-
-    QString preferredCity() const { return m_city; }
-    void setPreferredCity(const QString &val);
+    // Желаемая форма обучения: true — бюджет, false — платно
+    bool budget() const { return m_budget; }
+    void setBudget(bool val);
 
     Q_INVOKABLE virtual qint32 countTotalScore() const = 0;
     Q_INVOKABLE virtual QJsonObject toJson() const;
@@ -47,15 +43,13 @@ public:
 signals:
     void fullNameChanged();
     void gpaChanged();
-    void preferredRegionChanged();
-    void preferredCityChanged();
+    void budgetChanged();
     void errorOccurred(const QString &errorMessage);
 
 protected:
     QString m_name;
     float m_gpa = 0.0f;
-    QString m_region;
-    QString m_city;
+    bool m_budget = true;
 };
 
 class CollegeApplicant : public Applicant
@@ -63,22 +57,43 @@ class CollegeApplicant : public Applicant
     Q_OBJECT
     QML_ELEMENT
 
+    Q_PROPERTY(QString direction READ direction WRITE setDirection NOTIFY directionChanged)
+    Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
     Q_PROPERTY(QString interests READ interests WRITE setInterests NOTIFY interestsChanged)
+    Q_PROPERTY(QStringList regions READ regions WRITE setRegions NOTIFY regionsChanged)
 
 public:
     explicit CollegeApplicant(QObject *parent = nullptr);
 
+    QString direction() const { return m_direction; }
+    void setDirection(const QString &val);
+
+    QString profile() const { return m_profile; }
+    void setProfile(const QString &val);
+
     QString interests() const { return m_interests; }
     void setInterests(const QString &val);
+
+    // Выбранные регионы поступления (пустой список = вся Беларусь)
+    QStringList regions() const { return m_regions; }
+    void setRegions(const QStringList &val);
 
     qint32 countTotalScore() const override;
     QJsonObject toJson() const override;
 
 signals:
+    void directionChanged();
+    void profileChanged();
     void interestsChanged();
+    void regionsChanged();
 
 private:
+    void syncInterests();
+
+    QString m_direction;
+    QString m_profile;
     QString m_interests;
+    QStringList m_regions;
 };
 
 class UniversityApplicant : public Applicant
@@ -87,14 +102,14 @@ class UniversityApplicant : public Applicant
     QML_ELEMENT
 
     Q_PROPERTY(QVariantList exams READ exams NOTIFY examsChanged)
-    Q_PROPERTY(bool budget READ budget WRITE setBudget NOTIFY budgetChanged)
+    Q_PROPERTY(QStringList cities READ cities WRITE setCities NOTIFY citiesChanged)
 
 public:
     explicit UniversityApplicant(QObject *parent = nullptr);
 
-    // Желаемая форма обучения: true — бюджет, false — платно
-    bool budget() const { return m_budget; }
-    void setBudget(bool val);
+    // Выбранные города поступления (пустой список = все города)
+    QStringList cities() const { return m_cities; }
+    void setCities(const QStringList &val);
 
     // Ровно 3 предмета: [0] и [1] — ЦЭ (один из них Русский/Белорусский), [2] — ЦТ
     Q_INVOKABLE bool setExams(const QVariantList &examList);
@@ -107,7 +122,7 @@ public:
 
 signals:
     void examsChanged();
-    void budgetChanged();
+    void citiesChanged();
 
 private:
     static constexpr int SubjectCount = 3;
@@ -119,7 +134,7 @@ private:
     } m_subjects[SubjectCount];
 
     bool m_examsSet = false;
-    bool m_budget = true;
+    QStringList m_cities;
 
     static QString validate(const Subject *subjects);
 };

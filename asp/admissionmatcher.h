@@ -33,7 +33,7 @@ public:
     //   passingScore (обязательно для главного критерия), additionalInfo,
     //   subjects (необязательно, список предметов — для ВУЗа),
     //   domain (необязательно, направление — для ССУЗа),
-    //   city, region (необязательно, для учёта предпочтительного места учёбы).
+    //   city, region (необязательно, для учёта выбранных флагов городов/регионов).
     Q_INVOKABLE qreal evaluate(Applicant *applicant, const QVariantMap &offer) const;
 
     Q_INVOKABLE bool isShown(qreal match) const { return match > ShowThreshold; }

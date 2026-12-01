@@ -88,6 +88,15 @@ qint32 Applicant::getGPA100() const
     return qRound(m_gpa * 10.0f);
 }
 
+void Applicant::setBudget(bool val)
+{
+    if (m_budget == val)
+        return;
+
+    m_budget = val;
+    emit budgetChanged();
+}
+
 QJsonObject Applicant::toJson() const
 {
     QJsonObject obj;
@@ -95,8 +104,8 @@ QJsonObject Applicant::toJson() const
     // float -> double даёт артефакты вроде 7.300000190734863, поэтому округляем
     obj.insert(QStringLiteral("gpa10"), qRound(m_gpa * 100.0f) / 100.0);
     obj.insert(QStringLiteral("gpa100"), getGPA100());
-    obj.insert(QStringLiteral("preferredRegion"), m_region);
-    obj.insert(QStringLiteral("preferredCity"), m_city);
+    obj.insert(QStringLiteral("budgetPriority"), m_budget);
+    obj.insert(QStringLiteral("studyForm"), m_budget ? QStringLiteral("budget") : QStringLiteral("paid"));
     return obj;
 }
 
@@ -109,13 +118,52 @@ CollegeApplicant::CollegeApplicant(QObject *parent)
 {
 }
 
-void CollegeApplicant::setInterests(const QString &val)
+void CollegeApplicant::setDirection(const QString &val)
 {
-    if (m_interests == val)
+    const QString trimmed = val.trimmed();
+    if (m_direction == trimmed)
         return;
 
-    m_interests = val;
+    m_direction = trimmed;
+    emit directionChanged();
+    syncInterests();
+}
+
+void CollegeApplicant::setProfile(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_profile == trimmed)
+        return;
+
+    m_profile = trimmed;
+    emit profileChanged();
+    syncInterests();
+}
+
+void CollegeApplicant::setInterests(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_interests == trimmed)
+        return;
+
+    m_interests = trimmed;
     emit interestsChanged();
+}
+
+void CollegeApplicant::syncInterests()
+{
+    QStringList parts;
+    if (!m_direction.isEmpty())
+        parts.append(m_direction);
+    if (!m_profile.isEmpty())
+        parts.append(m_profile);
+
+    setInterests(parts.join(QStringLiteral(", ")));
+}
+
+qint32 CollegeApplicant::countTotalScore() const
+{
+    return getGPA100();
 }
 
 qint32 CollegeApplicant::countTotalScore() const
@@ -127,7 +175,10 @@ QJsonObject CollegeApplicant::toJson() const
 {
     QJsonObject obj = Applicant::toJson();
     obj.insert(QStringLiteral("type"), QStringLiteral("college"));
+    obj.insert(QStringLiteral("direction"), m_direction);
+    obj.insert(QStringLiteral("profile"), m_profile);
     obj.insert(QStringLiteral("interests"), m_interests);
+    obj.insert(QStringLiteral("regions"), QJsonArray::fromStringList(m_regions));
     obj.insert(QStringLiteral("totalScore"), countTotalScore());
     return obj;
 }
@@ -141,13 +192,13 @@ UniversityApplicant::UniversityApplicant(QObject *parent)
 {
 }
 
-void UniversityApplicant::setBudget(bool val)
+void UniversityApplicant::setCities(const QStringList &val)
 {
-    if (m_budget == val)
+    if (m_cities == val)
         return;
 
-    m_budget = val;
-    emit budgetChanged();
+    m_cities = val;
+    emit citiesChanged();
 }
 
 QString UniversityApplicant::validate(const Subject *subjects)
@@ -276,8 +327,7 @@ QJsonObject UniversityApplicant::toJson() const
 {
     QJsonObject obj = Applicant::toJson();
     obj.insert(QStringLiteral("type"), QStringLiteral("university"));
-    obj.insert(QStringLiteral("budgetPriority"), m_budget);
-    obj.insert(QStringLiteral("studyForm"), m_budget ? QStringLiteral("budget") : QStringLiteral("paid"));
+    obj.insert(QStringLiteral("cities"), QJsonArray::fromStringList(m_cities));
 
     QJsonArray examsArray;
     const QVariantList examList = exams();

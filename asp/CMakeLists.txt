@@ -33,7 +33,8 @@ qt_add_qml_module(appasp
         mockrecommendationservice.h
         mockrecommendationservice.cpp
         education.h
-        admissionmatcher.h admissionmatcher.cpp
+        admissionmatcher.h
+        admissionmatcher.cpp
 )
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.

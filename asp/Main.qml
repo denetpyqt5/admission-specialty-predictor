@@ -23,6 +23,10 @@ ApplicationWindow {
         onErrorOccurred: (msg) => { root.validationError = msg }
     }
 
+    AdmissionMatcher {
+        id: matcher
+    }
+
     // Состояние UI
     property bool isUniversity: false
     property string savedFullName: ""
@@ -30,6 +34,7 @@ ApplicationWindow {
     property string validationError: ""
     property int lastCalculatedScore: 0
     property bool hasSearched: false
+    readonly property var currentApplicant: isUniversity ? universityApplicant : collegeApplicant
 
     // Выбранные города (ВУЗ) и регионы (ССУЗ)
     property var selectedUniversityCities: []
@@ -172,6 +177,10 @@ ApplicationWindow {
             if (items.length === 0 && results.length > 0)
                 root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
         }
+
+            if (items.length === 0 && results.length > 0)
+                root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
+        }
     }
 
     // Парсинг дробного числа (поддержка точки и запятой)
@@ -219,22 +228,21 @@ ApplicationWindow {
         var payload = {}
 
         if (!root.isUniversity) {
-            if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
-                root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
-                return
-            }
+                    if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
+                        root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
+                        return
+                    }
 
-            collegeApplicant.fullName = fullName
-            collegeApplicant.gpa = gpaVal
-            collegeApplicant.interests = [
-                directionCombo.currentText,
-                profileCombo.currentText,
-                studyFormCombo.currentText
-            ].join(", ")
+                    collegeApplicant.fullName = fullName
+                    collegeApplicant.gpa = gpaVal
+                    collegeApplicant.direction = directionCombo.currentText
+                    collegeApplicant.profile = profileCombo.currentText
+                    collegeApplicant.budget = (studyFormCombo.currentIndex === 0)
+                    collegeApplicant.regions = root.selectedCollegeRegions
 
-            payload = collegeApplicant.toJson()
-            root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
-        } else {
+                    payload = collegeApplicant.toJson()
+                    root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
+                } else {
             if (!uniStudyFormCombo.currentText) {
                 root.validationError = qsTr("Выберите форму обучения.")
                 return
@@ -263,6 +271,7 @@ ApplicationWindow {
             universityApplicant.fullName = fullName
             universityApplicant.gpa = gpaVal
             universityApplicant.budget = (uniStudyFormCombo.currentIndex === 0)
+            universityApplicant.cities = root.selectedUniversityCities
 
             var examsPayload = [
                 { subject: s1, score: score1, examType: "CE" },
@@ -1071,7 +1080,7 @@ ApplicationWindow {
                 }
             }
 
-            // 2. ВКЛАДКА: ГЛАВНАЯ (форма подбора + выбор городов/регионов + результаты)
+            // 2. ВКЛАДКА: ГЛАВНАЯ (форма подбора + множественные флаги + результаты)
             ScrollView {
                 id: homeScroll
                 clip: true
@@ -1212,66 +1221,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // --- ОБЩИЙ БЛОК: предпочтительное место учёбы ---
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 10
-
-                                    Text {
-                                        text: qsTr("Место учёбы")
-                                        color: "#222222"
-                                        font.bold: true
-                                        font.family: "Arial"
-                                        font.pointSize: 13
-                                        Layout.topMargin: 4
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Text {
-                                            text: qsTr("Область:")
-                                            color: "#222222"
-                                            font.family: "Arial"
-                                            font.pointSize: 12
-                                            Layout.preferredWidth: 120
-                                        }
-                                        StyledComboBox {
-                                            id: regionCombo
-                                            Layout.fillWidth: true
-                                            model: AppConstants.regions
-                                        }
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Text {
-                                            text: qsTr("Город:")
-                                            color: "#222222"
-                                            font.family: "Arial"
-                                            font.pointSize: 12
-                                            Layout.preferredWidth: 120
-                                        }
-                                        StyledComboBox {
-                                            id: cityCombo
-                                            Layout.fillWidth: true
-                                            // Список городов зависит от выбранной области (по индексу,
-                                            // а не по currentText, который обновляется позже индекса)
-                                            enabled: regionCombo.currentIndex > 0
-                                            model: regionCombo.currentIndex >= 0
-                                                   ? AppConstants.citiesForRegion(AppConstants.regions[regionCombo.currentIndex])
-                                                   : []
-                                            // При смене области снова выбираем «Любой»
-                                            Connections {
-                                                target: regionCombo
-                                                function onCurrentIndexChanged() { cityCombo.currentIndex = 0 }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // --- БЛОК КОЛЛЕДЖА: сфера интересов ---
+                                // --- БЛОК КОЛЛЕДЖА: сфера интересов + флаги регионов ---
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 10
@@ -1396,7 +1346,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // --- БЛОК УНИВЕРСИТЕТА: 2 ЦЭ + 1 ЦТ + форма обучения + города ---
+                                // --- БЛОК УНИВЕРСИТЕТА: 2 ЦЭ + 1 ЦТ + форма обучения + флаги городов ---
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 10
@@ -1528,7 +1478,7 @@ ApplicationWindow {
                                         StyledComboBox {
                                             id: uniStudyFormCombo
                                             Layout.fillWidth: true
-                                            model: AppConstants.studyForms
+                                            model: AppConstants.studyForms   // [0] Бюджет, [1] Платно
                                             currentIndex: 0
                                         }
                                     }
@@ -1771,6 +1721,23 @@ ApplicationWindow {
                                                 Rectangle {
                                                     visible: model.recommended
                                                     color: "#2e7d32"
+                                                    radius: 4
+                                                    implicitWidth: recText.implicitWidth + 14
+                                                    implicitHeight: recText.implicitHeight + 6
+
+                                                    Text {
+                                                        id: recText
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("★ Рекомендуем")
+                                                        color: "#ffffff"
+                                                        font.bold: true
+                                                        font.family: "Arial"
+                                                        font.pointSize: 10
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    color: "#4e6a85"
                                                     radius: 4
                                                     implicitWidth: recText.implicitWidth + 14
                                                     implicitHeight: recText.implicitHeight + 6
