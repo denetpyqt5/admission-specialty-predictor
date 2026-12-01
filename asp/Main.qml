@@ -40,6 +40,8 @@ ApplicationWindow {
     property var selectedUniversityCities: []
     property var selectedCollegeRegions: []
 
+    AdmissionMatcher { id: matcher }
+    readonly property var currentApplicant: isUniversity ? universityApplicant : collegeApplicant
     // Модель результатов подбора (вкладка «Главная»)
     ListModel {
         id: recommendationsModel
@@ -148,7 +150,6 @@ ApplicationWindow {
 
         function onResultsReady(results) {
             root.validationError = ""
-            root.hasSearched = true
             recommendationsModel.clear()
 
             var items = []
@@ -177,8 +178,8 @@ ApplicationWindow {
                 root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
         }
 
-        function onErrorOccurred(errorMessage) {
-            root.validationError = errorMessage
+            if (items.length === 0 && results.length > 0)
+                root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
         }
     }
 
@@ -219,6 +220,10 @@ ApplicationWindow {
             root.validationError = qsTr("Средний балл аттестата должен быть числом от 0.0 до 10.0.")
             return
         }
+
+        // Предпочтительное место учёбы (первый элемент списка — «Любая/Любой»)
+        root.currentApplicant.preferredRegion = regionCombo.currentIndex > 0 ? regionCombo.currentText : ""
+        root.currentApplicant.preferredCity   = cityCombo.currentIndex > 0 ? cityCombo.currentText : ""
 
         var payload = {}
 
@@ -1358,6 +1363,23 @@ ApplicationWindow {
                                         wrapMode: Text.WordWrap
                                     }
 
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        Text {
+                                            text: qsTr("Форма обучения:")
+                                            color: "#222222"
+                                            font.family: "Arial"
+                                            font.pointSize: 12
+                                            Layout.preferredWidth: 120
+                                        }
+                                        StyledComboBox {
+                                            id: uniStudyFormCombo
+                                            Layout.fillWidth: true
+                                            model: AppConstants.studyForms   // [0] Бюджет, [1] Платно
+                                        }
+                                    }
+
                                     // ЦЭ 1: только Русский / Белорусский
                                     RowLayout {
                                         Layout.fillWidth: true
@@ -1717,13 +1739,13 @@ ApplicationWindow {
                                                 Rectangle {
                                                     color: "#4e6a85"
                                                     radius: 4
-                                                    implicitWidth: scoreBadgeText.implicitWidth + 14
-                                                    implicitHeight: scoreBadgeText.implicitHeight + 6
+                                                    implicitWidth: recText.implicitWidth + 14
+                                                    implicitHeight: recText.implicitHeight + 6
 
                                                     Text {
-                                                        id: scoreBadgeText
+                                                        id: recText
                                                         anchors.centerIn: parent
-                                                        text: qsTr("Проходной: %1").arg(model.passingScore)
+                                                        text: qsTr("★ Рекомендуем")
                                                         color: "#ffffff"
                                                         font.bold: true
                                                         font.family: "Arial"

@@ -52,7 +52,6 @@ protected:
     bool m_budget = true;
 };
 
-// Поступающий в ССУЗ (колледж)
 class CollegeApplicant : public Applicant
 {
     Q_OBJECT
@@ -97,7 +96,6 @@ private:
     QStringList m_regions;
 };
 
-// Поступающий в ВУЗ (университет)
 class UniversityApplicant : public Applicant
 {
     Q_OBJECT

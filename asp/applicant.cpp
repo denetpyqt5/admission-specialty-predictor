@@ -63,6 +63,26 @@ void Applicant::setGPA(qreal points)
     emit gpaChanged();
 }
 
+void Applicant::setPreferredRegion(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_region == trimmed)
+        return;
+
+    m_region = trimmed;
+    emit preferredRegionChanged();
+}
+
+void Applicant::setPreferredCity(const QString &val)
+{
+    const QString trimmed = val.trimmed();
+    if (m_city == trimmed)
+        return;
+
+    m_city = trimmed;
+    emit preferredCityChanged();
+}
+
 qint32 Applicant::getGPA100() const
 {
     return qRound(m_gpa * 10.0f);
@@ -141,13 +161,9 @@ void CollegeApplicant::syncInterests()
     setInterests(parts.join(QStringLiteral(", ")));
 }
 
-void CollegeApplicant::setRegions(const QStringList &val)
+qint32 CollegeApplicant::countTotalScore() const
 {
-    if (m_regions == val)
-        return;
-
-    m_regions = val;
-    emit regionsChanged();
+    return getGPA100();
 }
 
 qint32 CollegeApplicant::countTotalScore() const

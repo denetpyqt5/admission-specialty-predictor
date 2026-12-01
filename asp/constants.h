@@ -19,8 +19,7 @@ class AppConstants : public QObject
     Q_PROPERTY(QStringList examSubjects READ examSubjects CONSTANT)
     Q_PROPERTY(QStringList languageExamSubjects READ languageExamSubjects CONSTANT)
     Q_PROPERTY(QStringList profileExamSubjects READ profileExamSubjects CONSTANT)
-    Q_PROPERTY(QStringList universityCities READ universityCities CONSTANT)
-    Q_PROPERTY(QStringList collegeRegions READ collegeRegions CONSTANT)
+    Q_PROPERTY(QStringList regions READ regions CONSTANT)
 
 public:
     explicit AppConstants(QObject *parent = nullptr)
@@ -33,6 +32,49 @@ public:
     {
         return QProcessEnvironment::systemEnvironment()
             .value(QStringLiteral("ASP_API_ENDPOINT"), QString());
+    }
+
+    QStringList regions() const
+    {
+        return { tr("Любая"), tr("Брестская область"),
+                tr("Витебская область"), tr("Гомельская область"),
+                tr("Гродненская область"), tr("Минская область"),
+                tr("Могилёвская область") };
+    }
+
+    // Города выбранной области. Первый элемент — «Любой» (без предпочтения по городу).
+    Q_INVOKABLE QStringList citiesForRegion(const QString &region) const
+    {
+        const QMap<QString, QStringList> map = {
+            { tr("Брестская область"), {
+                                                          tr("Брест"), tr("Барановичи"), tr("Пинск"), tr("Кобрин"),
+                                                          tr("Береза"), tr("Лунинец"), tr("Пружаны"), tr("Ивацевичи")
+                                                      }},
+            { tr("Витебская область"), {
+                                                          tr("Витебск"), tr("Орша"), tr("Полоцк"), tr("Новополоцк"),
+                                                          tr("Поставы"), tr("Лепель"), tr("Глубокое"), tr("Городок")
+                                                      }},
+            { tr("Гомельская область"), {
+                                                            tr("Гомель"), tr("Мозырь"), tr("Жлобин"), tr("Светлогорск"),
+                                                            tr("Речица"), tr("Калинковичи"), tr("Рогачёв"), tr("Добруш")
+                                                        }},
+            { tr("Гродненская область"), {
+                                                              tr("Гродно"), tr("Лида"), tr("Слоним"), tr("Волковыск"),
+                                                              tr("Сморгонь"), tr("Новогрудок"), tr("Мосты"), tr("Ошмяны")
+                                                          }},
+            { tr("Минская область"), {
+                                                      tr("Минск"), tr("Борисов"), tr("Молодечно"), tr("Солигорск"), tr("Жодино"),
+                                                      tr("Слуцк"), tr("Вилейка"), tr("Дзержинск"), tr("Марьина Горка")
+                                                  }},
+            { tr("Могилёвская область"), {
+                                                              tr("Могилёв"), tr("Бобруйск"), tr("Осиповичи"), tr("Горки"),
+                                                              tr("Кричев"), tr("Быхов"), tr("Климовичи"), tr("Мстиславль")
+                                                          }}
+        };
+
+        QStringList result = { tr("Любой") };
+        result.append(map.value(region));
+        return result;
     }
 
     QStringList directions() const
