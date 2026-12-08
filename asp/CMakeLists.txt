@@ -2,30 +2,32 @@ cmake_minimum_required(VERSION 3.16)
 
 project(asp VERSION 0.1 LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if (NOT DEFINED CMAKE_PREFIX_PATH)
-    set(CMAKE_PREFIX_PATH "D:/QtCreator/6.12.1/mingw_64")
+# Путь к Qt каждый задаёт в своём окружении/IDE (CMAKE_PREFIX_PATH или Qt6_DIR).
+# Если переменная окружения CMAKE_PREFIX_PATH задана, подхватим её автоматически:
+if(NOT DEFINED CMAKE_PREFIX_PATH AND DEFINED ENV{CMAKE_PREFIX_PATH})
+    set(CMAKE_PREFIX_PATH "$ENV{CMAKE_PREFIX_PATH}")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick Network Sql)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
-# Content of downloaded design from Figma to Qt or similar
-if (EXISTS "${CMAKE_CURRENT_LIST_DIR}/importedcontent/CMakeLists.txt")
-    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/importedcontent)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/importedcontent/CMakeLists.txt")
+    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/importedcontent")
 endif()
 
 qt_add_executable(appasp
-    main.cpp
+        main.cpp
 )
 
 qt_add_qml_module(appasp
-    URI asp
-    QML_FILES
+        URI asp
+        QML_FILES
         Main.qml
-    SOURCES
+        SOURCES
         applicant.h
         applicant.cpp
         constants.h
@@ -34,23 +36,57 @@ qt_add_qml_module(appasp
         mockrecommendationservice.cpp
 )
 
-# Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
-# If you are developing for iOS or macOS you should consider setting an
-# explicit, fixed bundle identifier manually though.
 set_target_properties(appasp PROPERTIES
-    #    MACOSX_BUNDLE_GUI_IDENTIFIER com.example.appasp
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-    MACOSX_BUNDLE TRUE
-    WIN32_EXECUTABLE TRUE
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+        MACOSX_BUNDLE TRUE
+        WIN32_EXECUTABLE TRUE
 )
 
 target_link_libraries(appasp
-    PRIVATE Qt6::Quick
+        PRIVATE
+        Qt6::Core
+        Qt6::Quick
+        Qt6::Network
+        Qt6::Sql
 )
 
 install(TARGETS appasp
-    BUNDLE DESTINATION .
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        BUNDLE DESTINATION .
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+
+add_executable(parser
+        parser.cpp
+)
+
+target_link_libraries(parser
+        PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Sql
+)
+
+if(WIN32)
+    get_target_property(_qmake_executable Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(_qt_bin_dir "${_qmake_executable}" DIRECTORY)
+    find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS "${_qt_bin_dir}")
+
+    if(WINDEPLOYQT_EXECUTABLE)
+        add_custom_command(TARGET appasp POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E env PATH="${_qt_bin_dir}"
+                "${WINDEPLOYQT_EXECUTABLE}"
+                --qmldir "${CMAKE_CURRENT_SOURCE_DIR}"
+                "$<TARGET_FILE:appasp>"
+                COMMENT "Deploying Qt dependencies for appasp..."
+        )
+
+        add_custom_command(TARGET parser POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E env PATH="${_qt_bin_dir}"
+                "${WINDEPLOYQT_EXECUTABLE}"
+                "$<TARGET_FILE:parser>"
+                COMMENT "Deploying Qt dependencies for parser..."
+        )
+    endif()
+endif()
