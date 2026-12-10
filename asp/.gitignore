@@ -1,0 +1,17 @@
+# Сборочные каталоги
+build/
+cmake-build-*/
+out/
+
+# Настройки IDE
+.idea/
+.vscode/
+*.user
+*.user.*
+*.autosave
+.qtc_clangd/
+
+# Локальная база данных (генерируется parser)
+kudapostupat.db
+kudapostupat.db-shm
+kudapostupat.db-wal

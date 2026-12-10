@@ -27,6 +27,10 @@ ApplicationWindow {
         id: matcher
     }
 
+    ProfileStorage {
+        id: profileStorage
+    }
+
     // Состояние UI
     property bool isUniversity: false
     property string savedFullName: ""
@@ -34,14 +38,14 @@ ApplicationWindow {
     property string validationError: ""
     property int lastCalculatedScore: 0
     property bool hasSearched: false
+    property bool showOnlyRecommended: false
+    property int recommendedCount: 0
     readonly property var currentApplicant: isUniversity ? universityApplicant : collegeApplicant
 
     // Выбранные города (ВУЗ) и регионы (ССУЗ)
     property var selectedUniversityCities: []
     property var selectedCollegeRegions: []
 
-    AdmissionMatcher { id: matcher }
-    readonly property var currentApplicant: isUniversity ? universityApplicant : collegeApplicant
     // Модель результатов подбора (вкладка «Главная»)
     ListModel {
         id: recommendationsModel
@@ -102,6 +106,7 @@ ApplicationWindow {
             var f = favoritesModel.get(i)
             if (f.institutionName === institutionName && f.specialty === specialty) {
                 favoritesModel.remove(i)
+                root.persistProfile()
                 return
             }
         }
@@ -112,6 +117,46 @@ ApplicationWindow {
             passingScore: passingScore,
             additionalInfo: additionalInfo
         })
+        root.persistProfile()
+    }
+
+    // Сохранение профиля, избранного и последних параметров формы в локальный profile.json
+    function persistProfile() {
+        var favs = []
+        for (var i = 0; i < favoritesModel.count; ++i) {
+            var f = favoritesModel.get(i)
+            favs.push({
+                institutionName: f.institutionName,
+                specialty: f.specialty,
+                city: f.city,
+                passingScore: f.passingScore,
+                additionalInfo: f.additionalInfo
+            })
+        }
+
+        var nameToSave = root.savedFullName.trim()
+        if (nameToSave.length === 0 && fullNameField)
+            nameToSave = fullNameField.text.trim()
+
+        profileStorage.saveJson(JSON.stringify({
+            fullName: nameToSave,
+            favorites: favs,
+            lastCalculatedScore: root.lastCalculatedScore,
+            isUniversity: root.isUniversity,
+            gpaText: gpaField ? gpaField.text : "",
+            selectedUniversityCities: root.selectedUniversityCities,
+            selectedCollegeRegions: root.selectedCollegeRegions,
+            collegeDirectionIndex: directionCombo ? directionCombo.currentIndex : 0,
+            collegeProfileIndex: profileCombo ? profileCombo.currentIndex : 0,
+            collegeStudyFormIndex: studyFormCombo ? studyFormCombo.currentIndex : 0,
+            uniStudyFormIndex: uniStudyFormCombo ? uniStudyFormCombo.currentIndex : 0,
+            ceLangIndex: ceLangSubjectCombo ? ceLangSubjectCombo.currentIndex : 0,
+            ceLangScore: ceLangScoreField ? ceLangScoreField.text : "",
+            ceProfileIndex: ceProfileSubjectCombo ? ceProfileSubjectCombo.currentIndex : 0,
+            ceProfileScore: ceProfileScoreField ? ceProfileScoreField.text : "",
+            ctSubjectText: ctSubjectCombo ? ctSubjectCombo.currentText : "",
+            ctScore: ctScoreField ? ctScoreField.text : ""
+        }, null, 2))
     }
 
     // Сохранение ФИО в профиле
@@ -121,7 +166,102 @@ ApplicationWindow {
         collegeApplicant.fullName = trimmed
         universityApplicant.fullName = trimmed
         root.profileSavedNotice = trimmed.length > 0
+        root.persistProfile()
     }
+
+    Component.onCompleted: {
+        var raw = profileStorage.loadJson()
+        if (!raw || raw.length === 0)
+            return
+
+        var data = null
+        try {
+            data = JSON.parse(raw)
+        } catch (e) {
+            return
+        }
+        if (!data)
+            return
+
+        if (data.fullName !== undefined && String(data.fullName).trim().length > 0) {
+            var loadedName = String(data.fullName).trim()
+            root.savedFullName = loadedName
+            fullNameField.text = loadedName
+            collegeApplicant.fullName = loadedName
+            universityApplicant.fullName = loadedName
+        }
+
+        if (data.lastCalculatedScore !== undefined)
+            root.lastCalculatedScore = Number(data.lastCalculatedScore) || 0
+
+        if (data.isUniversity !== undefined)
+            root.isUniversity = Boolean(data.isUniversity)
+
+        if (data.gpaText !== undefined)
+            gpaField.text = String(data.gpaText)
+
+        if (Array.isArray(data.selectedUniversityCities))
+            root.selectedUniversityCities = data.selectedUniversityCities.slice()
+
+        if (Array.isArray(data.selectedCollegeRegions))
+            root.selectedCollegeRegions = data.selectedCollegeRegions.slice()
+
+        if (data.collegeDirectionIndex !== undefined && data.collegeDirectionIndex >= 0
+                && data.collegeDirectionIndex < directionCombo.count) {
+            directionCombo.currentIndex = data.collegeDirectionIndex
+            profileCombo.model = AppConstants.profilesForDirection(directionCombo.currentText)
+        }
+        if (data.collegeProfileIndex !== undefined && data.collegeProfileIndex >= 0
+                && data.collegeProfileIndex < profileCombo.count) {
+            profileCombo.currentIndex = data.collegeProfileIndex
+        }
+        if (data.collegeStudyFormIndex !== undefined && data.collegeStudyFormIndex >= 0
+                && data.collegeStudyFormIndex < studyFormCombo.count) {
+            studyFormCombo.currentIndex = data.collegeStudyFormIndex
+        }
+        if (data.uniStudyFormIndex !== undefined && data.uniStudyFormIndex >= 0
+                && data.uniStudyFormIndex < uniStudyFormCombo.count) {
+            uniStudyFormCombo.currentIndex = data.uniStudyFormIndex
+        }
+
+        if (data.ceLangIndex !== undefined && data.ceLangIndex >= 0
+                && data.ceLangIndex < ceLangSubjectCombo.count) {
+            ceLangSubjectCombo.currentIndex = data.ceLangIndex
+        }
+        if (data.ceLangScore !== undefined)
+            ceLangScoreField.text = String(data.ceLangScore)
+
+        if (data.ceProfileIndex !== undefined && data.ceProfileIndex >= 0
+                && data.ceProfileIndex < ceProfileSubjectCombo.count) {
+            ceProfileSubjectCombo.currentIndex = data.ceProfileIndex
+            root.updateCtSubjectsModel()
+        }
+        if (data.ceProfileScore !== undefined)
+            ceProfileScoreField.text = String(data.ceProfileScore)
+
+        if (data.ctSubjectText !== undefined && ctSubjectCombo.model) {
+            var ctIdx = ctSubjectCombo.model.indexOf(String(data.ctSubjectText))
+            if (ctIdx >= 0)
+                ctSubjectCombo.currentIndex = ctIdx
+        }
+        if (data.ctScore !== undefined)
+            ctScoreField.text = String(data.ctScore)
+
+        if (Array.isArray(data.favorites)) {
+            for (var i = 0; i < data.favorites.length; ++i) {
+                var item = data.favorites[i]
+                favoritesModel.append({
+                    institutionName: item.institutionName !== undefined ? item.institutionName : "",
+                    specialty: item.specialty !== undefined ? item.specialty : "",
+                    city: item.city !== undefined ? item.city : "",
+                    passingScore: item.passingScore !== undefined ? item.passingScore : 0,
+                    additionalInfo: item.additionalInfo !== undefined ? item.additionalInfo : ""
+                })
+            }
+        }
+    }
+
+    onClosing: root.persistProfile()
 
     // Фильтрация списка предметов ЦТ, чтобы исключить предмет, уже выбранный в ЦЭ 2
     function updateCtSubjectsModel() {
@@ -150,6 +290,8 @@ ApplicationWindow {
 
         function onResultsReady(results) {
             root.validationError = ""
+            root.hasSearched = true
+            root.showOnlyRecommended = false
             recommendationsModel.clear()
 
             var items = []
@@ -160,8 +302,12 @@ ApplicationWindow {
             }
             items.sort(function(a, b) { return b.match - a.match })
 
+            var recCount = 0
             for (var j = 0; j < items.length; ++j) {
                 var o = items[j].offer
+                var isRec = matcher.isRecommended(items[j].match)
+                if (isRec)
+                    ++recCount
                 recommendationsModel.append({
                     institutionName: o.institutionName !== undefined ? o.institutionName : "",
                     specialty: o.specialty !== undefined ? o.specialty : "",
@@ -170,16 +316,17 @@ ApplicationWindow {
                     passingScore: o.passingScore !== undefined ? o.passingScore : 0,
                     additionalInfo: o.additionalInfo !== undefined ? o.additionalInfo : "",
                     match: items[j].match,
-                    recommended: matcher.isRecommended(items[j].match)
+                    recommended: isRec
                 })
             }
+            root.recommendedCount = recCount
 
             if (items.length === 0 && results.length > 0)
                 root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
         }
 
-            if (items.length === 0 && results.length > 0)
-                root.validationError = qsTr("Подходящих специальностей (совпадение выше 75%) не найдено.")
+        function onErrorOccurred(errorMessage) {
+            root.validationError = errorMessage
         }
     }
 
@@ -221,28 +368,24 @@ ApplicationWindow {
             return
         }
 
-        // Предпочтительное место учёбы (первый элемент списка — «Любая/Любой»)
-        root.currentApplicant.preferredRegion = regionCombo.currentIndex > 0 ? regionCombo.currentText : ""
-        root.currentApplicant.preferredCity   = cityCombo.currentIndex > 0 ? cityCombo.currentText : ""
-
         var payload = {}
 
         if (!root.isUniversity) {
-                    if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
-                        root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
-                        return
-                    }
+            if (!directionCombo.currentText || !profileCombo.currentText || !studyFormCombo.currentText) {
+                root.validationError = qsTr("Выберите направление, профиль и форму обучения.")
+                return
+            }
 
-                    collegeApplicant.fullName = fullName
-                    collegeApplicant.gpa = gpaVal
-                    collegeApplicant.direction = directionCombo.currentText
-                    collegeApplicant.profile = profileCombo.currentText
-                    collegeApplicant.budget = (studyFormCombo.currentIndex === 0)
-                    collegeApplicant.regions = root.selectedCollegeRegions
+            collegeApplicant.fullName = fullName
+            collegeApplicant.gpa = gpaVal
+            collegeApplicant.direction = directionCombo.currentText
+            collegeApplicant.profile = profileCombo.currentText
+            collegeApplicant.budget = (studyFormCombo.currentIndex === 0)
+            collegeApplicant.regions = root.selectedCollegeRegions
 
-                    payload = collegeApplicant.toJson()
-                    root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
-                } else {
+            payload = collegeApplicant.toJson()
+            root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
+        } else {
             if (!uniStudyFormCombo.currentText) {
                 root.validationError = qsTr("Выберите форму обучения.")
                 return
@@ -287,6 +430,7 @@ ApplicationWindow {
             root.lastCalculatedScore = payload.totalScore !== undefined ? payload.totalScore : 0
         }
 
+        root.persistProfile()
         recommendationService.submitRequest(payload)
     }
 
@@ -666,7 +810,7 @@ ApplicationWindow {
 
                 Rectangle {
                     width: profileScroll.availableWidth
-                    implicitHeight: Math.max(profileScroll.availableHeight, profileGrid.implicitHeight + 48)
+                    implicitHeight: profileGrid.implicitHeight + 48
                     color: "#fafafa"
 
                     GridLayout {
@@ -1023,7 +1167,7 @@ ApplicationWindow {
                                                     flat: true
                                                     implicitWidth: 26
                                                     implicitHeight: 26
-                                                    onClicked: favoritesModel.remove(index)
+                                                    onClicked: { favoritesModel.remove(index); root.persistProfile() }
 
                                                     contentItem: Text {
                                                         text: "✕"
@@ -1091,7 +1235,7 @@ ApplicationWindow {
 
                 Rectangle {
                     width: homeScroll.availableWidth
-                    implicitHeight: Math.max(homeScroll.availableHeight, homeGrid.implicitHeight + 48)
+                    implicitHeight: homeGrid.implicitHeight + 48
                     color: "#fafafa"
 
                     GridLayout {
@@ -1106,8 +1250,10 @@ ApplicationWindow {
 
                         // --- КАРТОЧКА ПОИСКА И ПАРАМЕТРОВ ---
                         Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: homeScroll.isWide ? 450 : 400
+                            Layout.fillWidth: !homeScroll.isWide
+                            Layout.preferredWidth: homeScroll.isWide ? 430 : 400
+                            Layout.minimumWidth: homeScroll.isWide ? 390 : 320
+                            Layout.maximumWidth: homeScroll.isWide ? 450 : 10000
                             Layout.alignment: Qt.AlignTop
                             implicitHeight: searchCardCol.implicitHeight + 40
                             color: "#ffffff"
@@ -1152,8 +1298,14 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         flat: true
                                         onClicked: {
-                                            root.isUniversity = false
-                                            root.validationError = ""
+                                            if (root.isUniversity) {
+                                                root.isUniversity = false
+                                                root.validationError = ""
+                                                root.hasSearched = false
+                                                recommendationsModel.clear()
+                                                root.recommendedCount = 0
+                                                root.showOnlyRecommended = false
+                                            }
                                         }
                                         background: Rectangle {
                                             color: !root.isUniversity ? "#34495e" : "#e8ecef"
@@ -1174,8 +1326,14 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         flat: true
                                         onClicked: {
-                                            root.isUniversity = true
-                                            root.validationError = ""
+                                            if (!root.isUniversity) {
+                                                root.isUniversity = true
+                                                root.validationError = ""
+                                                root.hasSearched = false
+                                                recommendationsModel.clear()
+                                                root.recommendedCount = 0
+                                                root.showOnlyRecommended = false
+                                            }
                                         }
                                         background: Rectangle {
                                             color: root.isUniversity ? "#34495e" : "#e8ecef"
@@ -1361,23 +1519,6 @@ ApplicationWindow {
                                         Layout.topMargin: 4
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        Text {
-                                            text: qsTr("Форма обучения:")
-                                            color: "#222222"
-                                            font.family: "Arial"
-                                            font.pointSize: 12
-                                            Layout.preferredWidth: 120
-                                        }
-                                        StyledComboBox {
-                                            id: uniStudyFormCombo
-                                            Layout.fillWidth: true
-                                            model: AppConstants.studyForms   // [0] Бюджет, [1] Платно
-                                        }
                                     }
 
                                     // ЦЭ 1: только Русский / Белорусский
@@ -1604,69 +1745,147 @@ ApplicationWindow {
 
                         // --- ОБЛАСТЬ РЕЗУЛЬТАТОВ ПОДБОРА ---
                         Rectangle {
+                            id: resultsCard
                             Layout.fillWidth: true
-                            Layout.preferredWidth: homeScroll.isWide ? 470 : 400
-                            Layout.fillHeight: homeScroll.isWide
                             Layout.alignment: Qt.AlignTop
-                            implicitHeight: Math.max(resultsAreaCol.implicitHeight + 40,
-                                                     homeScroll.isWide ? 420 : 200)
+                            implicitHeight: Math.max(resultsAreaCol.implicitHeight + 44,
+                                                     homeScroll.isWide ? 460 : 220)
                             color: "#ffffff"
-                            border.color: "#e0e0e0"
+                            border.color: "#e0e4e8"
                             border.width: 1
-                            radius: 8
+                            radius: 10
+
+                            readonly property int gridColumns: width >= 780 ? 2 : 1
 
                             ColumnLayout {
                                 id: resultsAreaCol
                                 anchors.top: parent.top
                                 anchors.left: parent.left
                                 anchors.right: parent.right
-                                anchors.margins: 20
-                                spacing: 12
+                                anchors.margins: 22
+                                spacing: 16
 
-                                Text {
-                                    text: qsTr("Рекомендуемые специальности")
-                                    color: "#222222"
-                                    font.bold: true
-                                    font.family: "Arial"
-                                    font.pointSize: 18
+                                // Шапка результатов: заголовок + счётчик + фильтр «Все / Рекомендуем»
+                                RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 10
+
+                                    Text {
+                                        text: qsTr("Подходящие специальности")
+                                        color: "#1f2933"
+                                        font.bold: true
+                                        font.family: "Arial"
+                                        font.pointSize: 17
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        visible: recommendationsModel.count > 0 && !recommendationService.busy
+                                        color: "#eef2f6"
+                                        border.color: "#d0dbe5"
+                                        border.width: 1
+                                        radius: 12
+                                        implicitWidth: countBadgeTxt.implicitWidth + 18
+                                        implicitHeight: countBadgeTxt.implicitHeight + 8
+
+                                        Text {
+                                            id: countBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: qsTr("Найдено: %1").arg(recommendationsModel.count)
+                                            color: "#34495e"
+                                            font.bold: true
+                                            font.family: "Arial"
+                                            font.pointSize: 10
+                                        }
+                                    }
+                                }
+
+                                // Панель быстрых фильтров (показывается, когда есть результаты)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    visible: recommendationsModel.count > 0 && !recommendationService.busy
+
+                                    ActionChipButton {
+                                        text: qsTr("Все (%1)").arg(recommendationsModel.count)
+                                        enabled: root.showOnlyRecommended
+                                        onClicked: root.showOnlyRecommended = false
+                                    }
+
+                                    ActionChipButton {
+                                        text: qsTr("★ Рекомендуем (%1)").arg(root.recommendedCount)
+                                        visible: root.recommendedCount > 0
+                                        enabled: !root.showOnlyRecommended
+                                        onClicked: root.showOnlyRecommended = true
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        text: qsTr("Сортировка: по совпадению ↓")
+                                        color: "#7f8c8d"
+                                        font.family: "Arial"
+                                        font.pointSize: 10
+                                        visible: resultsCard.width >= 520
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 1
+                                    color: "#eceff2"
+                                    visible: recommendationsModel.count > 0 && !recommendationService.busy
                                 }
 
                                 // Пустое состояние
-                                ColumnLayout {
+                                Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 20
-                                    spacing: 8
+                                    implicitHeight: emptyCol.implicitHeight + 44
+                                    color: "#f8fafb"
+                                    border.color: "#e6ebef"
+                                    border.width: 1
+                                    radius: 8
                                     visible: recommendationsModel.count === 0 && !recommendationService.busy
 
-                                    Text {
-                                        text: root.hasSearched
-                                              ? qsTr("Подходящих вариантов не найдено")
-                                              : qsTr("Добро пожаловать в систему!")
-                                        color: "#222222"
-                                        font.bold: true
-                                        font.family: "Arial"
-                                        font.pointSize: 14
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                    }
+                                    ColumnLayout {
+                                        id: emptyCol
+                                        anchors.centerIn: parent
+                                        width: Math.min(parent.width - 40, 460)
+                                        spacing: 8
 
-                                    Text {
-                                        text: root.hasSearched
-                                              ? qsTr("Попробуйте расширить список выбранных городов или регионов.")
-                                              : qsTr("Здесь будет отображаться список рекомендуемых специальностей")
-                                        font.family: "Arial"
-                                        font.pointSize: 12
-                                        color: "gray"
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
+                                        Text {
+                                            text: root.hasSearched
+                                                  ? qsTr("Подходящих вариантов не найдено")
+                                                  : qsTr("Добро пожаловать в систему!")
+                                            color: "#222222"
+                                            font.bold: true
+                                            font.family: "Arial"
+                                            font.pointSize: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Text {
+                                            text: root.hasSearched
+                                                  ? qsTr("Попробуйте расширить список выбранных городов, регионов или изменить параметры поиска.")
+                                                  : qsTr("Заполните параметры поступления слева и нажмите «Подобрать», чтобы увидеть подходящие специальности.")
+                                            font.family: "Arial"
+                                            font.pointSize: 11
+                                            color: "#6c7a89"
+                                            horizontalAlignment: Text.AlignHCenter
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                        }
                                     }
                                 }
 
                                 // Индикатор загрузки
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 24
+                                    Layout.topMargin: 32
+                                    Layout.bottomMargin: 32
                                     spacing: 10
                                     visible: recommendationService.busy
 
@@ -1675,7 +1894,7 @@ ApplicationWindow {
                                         Layout.alignment: Qt.AlignHCenter
                                     }
                                     Text {
-                                        text: qsTr("Загрузка рекомендаций...")
+                                        text: qsTr("Подбираем подходящие специальности...")
                                         font.family: "Arial"
                                         font.pointSize: 12
                                         color: "dimgray"
@@ -1683,146 +1902,247 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Карточки подобранных специальностей (EducationOffer)
-                                Repeater {
-                                    model: recommendationsModel
+                                // Адаптивная сетка карточек (1 колонка в обычном окне, 2 колонки в развёрнутом)
+                                GridLayout {
+                                    id: offersGrid
+                                    Layout.fillWidth: true
+                                    columns: resultsCard.gridColumns
+                                    columnSpacing: 14
+                                    rowSpacing: 14
+                                    visible: recommendationsModel.count > 0 && !recommendationService.busy
 
-                                    delegate: Rectangle {
-                                        Layout.fillWidth: true
-                                        implicitHeight: offerCardColumn.implicitHeight + 24
-                                        color: model.recommended ? "#eef7ee" : "#fafafa"
-                                        border.color: model.recommended ? "#2e7d32" : "#dcdcdc"
-                                        border.width: model.recommended ? 2 : 1
-                                        radius: 6
-                                        visible: !recommendationService.busy
+                                    Repeater {
+                                        model: recommendationsModel
 
-                                        ColumnLayout {
-                                            id: offerCardColumn
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.margins: 12
-                                            spacing: 6
+                                        delegate: Rectangle {
+                                            id: offerCard
+                                            readonly property bool passesFilter: !root.showOnlyRecommended || model.recommended
+                                            visible: passesFilter
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            implicitHeight: passesFilter ? (offerCardColumn.implicitHeight + 28) : 0
+                                            color: model.recommended ? "#f6fcf7" : "#ffffff"
+                                            border.color: cardHover.hovered
+                                                          ? (model.recommended ? "#2e7d32" : "#7f9bb5")
+                                                          : (model.recommended ? "#a9d6ae" : "#dce2e8")
+                                            border.width: 1
+                                            radius: 8
+                                            clip: true
 
-                                            RowLayout {
-                                                Layout.fillWidth: true
+                                            Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                                            HoverHandler {
+                                                id: cardHover
+                                            }
+
+                                            // Акцентная полоса слева
+                                            Rectangle {
+                                                anchors.left: parent.left
+                                                anchors.top: parent.top
+                                                anchors.bottom: parent.bottom
+                                                width: 4
+                                                color: model.recommended ? "#2e7d32" : "#4e6a85"
+                                            }
+
+                                            ColumnLayout {
+                                                id: offerCardColumn
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 16
+                                                anchors.rightMargin: 14
+                                                anchors.topMargin: 14
+                                                anchors.bottomMargin: 14
                                                 spacing: 8
 
-                                                Text {
-                                                    text: model.institutionName
-                                                    font.bold: true
-                                                    font.family: "Arial"
-                                                    font.pointSize: 14
-                                                    color: "#34495e"
+                                                // Верхняя строка: название ВУЗа/ССУЗа + бейдж «Рекомендуем»
+                                                RowLayout {
                                                     Layout.fillWidth: true
-                                                    elide: Text.ElideRight
+                                                    spacing: 8
+
+                                                    Text {
+                                                        text: model.institutionName
+                                                        font.bold: true
+                                                        font.family: "Arial"
+                                                        font.pointSize: 12
+                                                        color: "#2c3e50"
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.WordWrap
+                                                        maximumLineCount: 2
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: model.recommended
+                                                        Layout.alignment: Qt.AlignTop
+                                                        color: "#2e7d32"
+                                                        radius: 10
+                                                        implicitWidth: recText.implicitWidth + 14
+                                                        implicitHeight: recText.implicitHeight + 6
+
+                                                        Text {
+                                                            id: recText
+                                                            anchors.centerIn: parent
+                                                            text: qsTr("★ Рекомендуем")
+                                                            color: "#ffffff"
+                                                            font.bold: true
+                                                            font.family: "Arial"
+                                                            font.pointSize: 9
+                                                        }
+                                                    }
+                                                }
+
+                                                // Название специальности
+                                                Text {
+                                                    text: model.specialty
+                                                    font.family: "Arial"
+                                                    font.pointSize: 11
+                                                    color: "#1f2933"
+                                                    Layout.fillWidth: true
+                                                    wrapMode: Text.WordWrap
+                                                }
+
+                                                // Теги-чипы: проходной балл, город, условия
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Rectangle {
+                                                        color: "#34495e"
+                                                        radius: 5
+                                                        implicitWidth: scoreBadgeText.implicitWidth + 14
+                                                        implicitHeight: scoreBadgeText.implicitHeight + 6
+
+                                                        Text {
+                                                            id: scoreBadgeText
+                                                            anchors.centerIn: parent
+                                                            text: qsTr("Проходной: %1").arg(model.passingScore)
+                                                            color: "#ffffff"
+                                                            font.bold: true
+                                                            font.family: "Arial"
+                                                            font.pointSize: 9
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: model.city.length > 0
+                                                        color: "#eef2f6"
+                                                        radius: 5
+                                                        implicitWidth: cityChipText.implicitWidth + 12
+                                                        implicitHeight: cityChipText.implicitHeight + 6
+
+                                                        Text {
+                                                            id: cityChipText
+                                                            anchors.centerIn: parent
+                                                            text: model.region.length > 0 && model.region !== model.city
+                                                                  ? model.city + ", " + model.region
+                                                                  : model.city
+                                                            color: "#435669"
+                                                            font.family: "Arial"
+                                                            font.pointSize: 9
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: model.additionalInfo.length > 0
+                                                        color: "#f2f4f7"
+                                                        radius: 5
+                                                        implicitWidth: infoChipText.implicitWidth + 12
+                                                        implicitHeight: infoChipText.implicitHeight + 6
+
+                                                        Text {
+                                                            id: infoChipText
+                                                            anchors.centerIn: parent
+                                                            text: model.additionalInfo
+                                                            color: "#52606d"
+                                                            font.family: "Arial"
+                                                            font.pointSize: 9
+                                                        }
+                                                    }
+                                                }
+
+                                                // Распорка, чтобы нижняя панель карточек в одной строке выравнивалась по низу
+                                                Item {
+                                                    Layout.fillHeight: true
+                                                    Layout.minimumHeight: 2
                                                 }
 
                                                 Rectangle {
-                                                    visible: model.recommended
-                                                    color: "#2e7d32"
-                                                    radius: 4
-                                                    implicitWidth: recText.implicitWidth + 14
-                                                    implicitHeight: recText.implicitHeight + 6
-
-                                                    Text {
-                                                        id: recText
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("★ Рекомендуем")
-                                                        color: "#ffffff"
-                                                        font.bold: true
-                                                        font.family: "Arial"
-                                                        font.pointSize: 10
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    color: "#4e6a85"
-                                                    radius: 4
-                                                    implicitWidth: recText.implicitWidth + 14
-                                                    implicitHeight: recText.implicitHeight + 6
-
-                                                    Text {
-                                                        id: recText
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("★ Рекомендуем")
-                                                        color: "#ffffff"
-                                                        font.bold: true
-                                                        font.family: "Arial"
-                                                        font.pointSize: 10
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                text: model.specialty
-                                                font.family: "Arial"
-                                                font.pointSize: 12
-                                                color: "#222222"
-                                                Layout.fillWidth: true
-                                                wrapMode: Text.WordWrap
-                                            }
-
-                                            Text {
-                                                text: qsTr("Город: %1").arg(model.region.length > 0 ? model.city + ", " + model.region : model.city)
-                                                font.family: "Arial"
-                                                font.pointSize: 11
-                                                color: "dimgray"
-                                                visible: model.city.length > 0
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
-                                            }
-
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 12
-
-                                                Text {
-                                                    text: qsTr("Совпадение: %1%").arg(Math.round(model.match * 100))
-                                                    font.family: "Arial"
-                                                    font.pointSize: 11
-                                                    font.bold: true
-                                                    color: model.recommended ? "#2e7d32" : "dimgray"
-                                                }
-
-                                                Text {
-                                                    text: qsTr("Условия: %1").arg(model.additionalInfo)
-                                                    font.family: "Arial"
-                                                    font.pointSize: 11
-                                                    color: "dimgray"
-                                                    visible: model.additionalInfo.length > 0
                                                     Layout.fillWidth: true
-                                                    elide: Text.ElideRight
+                                                    height: 1
+                                                    color: model.recommended ? "#dcefdc" : "#edf0f3"
                                                 }
 
-                                                Button {
-                                                    id: favBtn
-                                                    readonly property bool saved: favoritesModel.count >= 0
-                                                                                  && root.isFavorite(model.institutionName, model.specialty)
-                                                    text: saved ? qsTr("★ В избранном") : qsTr("☆ В избранное")
-                                                    flat: true
-                                                    onClicked: root.toggleFavorite(
-                                                        model.institutionName,
-                                                        model.specialty,
-                                                        model.city,
-                                                        model.passingScore,
-                                                        model.additionalInfo)
+                                                // Нижняя строка: прогресс-бар совпадения + кнопка «В избранное»
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 10
 
-                                                    background: Rectangle {
-                                                        color: favBtn.saved ? "#34495e" : "#e8ecef"
-                                                        radius: 4
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 4
+
+                                                        Text {
+                                                            text: qsTr("Совпадение: %1%").arg(Math.round(model.match * 100))
+                                                            font.family: "Arial"
+                                                            font.pointSize: 10
+                                                            font.bold: true
+                                                            color: model.recommended ? "#2e7d32" : "#34495e"
+                                                        }
+
+                                                        Rectangle {
+                                                            Layout.fillWidth: true
+                                                            Layout.maximumWidth: 160
+                                                            height: 6
+                                                            radius: 3
+                                                            color: "#e4e9ee"
+
+                                                            Rectangle {
+                                                                width: Math.max(0, Math.min(1, model.match)) * parent.width
+                                                                height: parent.height
+                                                                radius: 3
+                                                                color: model.recommended ? "#2e7d32" : "#4e6a85"
+                                                            }
+                                                        }
                                                     }
 
-                                                    contentItem: Text {
-                                                        text: favBtn.text
-                                                        color: favBtn.saved ? "#ffffff" : "#34495e"
-                                                        font.bold: favBtn.saved
-                                                        font.family: "Arial"
-                                                        font.pointSize: 10
-                                                        leftPadding: 8
-                                                        rightPadding: 8
-                                                        topPadding: 4
-                                                        bottomPadding: 4
+                                                    Button {
+                                                        id: favBtn
+                                                        readonly property bool saved: favoritesModel.count >= 0
+                                                                                      && root.isFavorite(model.institutionName, model.specialty)
+                                                        text: saved ? qsTr("★ В избранном") : qsTr("☆ В избранное")
+                                                        flat: true
+                                                        hoverEnabled: true
+                                                        onClicked: root.toggleFavorite(
+                                                            model.institutionName,
+                                                            model.specialty,
+                                                            model.city,
+                                                            model.passingScore,
+                                                            model.additionalInfo)
+
+                                                        HoverHandler {
+                                                            cursorShape: Qt.PointingHandCursor
+                                                        }
+
+                                                        background: Rectangle {
+                                                            color: favBtn.saved
+                                                                   ? (favBtn.hovered ? "#2c3e50" : "#34495e")
+                                                                   : (favBtn.hovered ? "#dce4ec" : "#eef2f6")
+                                                            radius: 5
+                                                            border.width: 1
+                                                            border.color: favBtn.saved ? "#34495e" : "#cfd9e2"
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+                                                        }
+
+                                                        contentItem: Text {
+                                                            text: favBtn.text
+                                                            color: favBtn.saved ? "#ffffff" : "#34495e"
+                                                            font.bold: favBtn.saved
+                                                            font.family: "Arial"
+                                                            font.pointSize: 9
+                                                            leftPadding: 10
+                                                            rightPadding: 10
+                                                            topPadding: 5
+                                                            bottomPadding: 5
+                                                        }
                                                     }
                                                 }
                                             }

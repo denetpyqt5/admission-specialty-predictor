@@ -1,6 +1,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QEventLoop>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QQueue>
@@ -10,6 +11,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QThread>
+#include <QTimer>
 #include <QUrl>
 #include <QVector>
 
@@ -19,6 +21,7 @@
 
 static const QString BASE = "https://kudapostupat.by";
 static constexpr int kConcurrency = 6;
+static constexpr int kMaxRetries = 3;
 
 static QRegularExpression re(const QString &p) {
     return QRegularExpression(p, QRegularExpression::CaseInsensitiveOption
@@ -27,7 +30,7 @@ static QRegularExpression re(const QString &p) {
 }
 
 static QString fetchOne(QNetworkAccessManager &mgr, const QString &url) {
-    for (int attempt = 1; attempt <= 3; ++attempt) {
+    for (int attempt = 1; attempt <= kMaxRetries; ++attempt) {
         if (attempt > 1) QThread::msleep(300 * attempt);
         QNetworkRequest req{QUrl(url)};
         req.setHeader(QNetworkRequest::UserAgentHeader, "Mozilla/5.0 (educational project)");
@@ -50,8 +53,13 @@ static QVector<QPair<QString, QString>> fetchMany(const QStringList &urls) {
     results.reserve(urls.size());
     if (urls.isEmpty()) return results;
 
-    QQueue<QString> queue;
-    for (const QString &u : urls) queue.enqueue(u);
+    struct Task {
+        QString url;
+        int attempt = 1;
+    };
+
+    QQueue<Task> queue;
+    for (const QString &u : urls) queue.enqueue({u, 1});
 
     int active = 0;
     QNetworkAccessManager mgr;
@@ -59,23 +67,31 @@ static QVector<QPair<QString, QString>> fetchMany(const QStringList &urls) {
 
     auto startNext = [&](auto &self) -> void {
         while (active < kConcurrency && !queue.isEmpty()) {
-            const QString url = queue.dequeue();
+            const Task task = queue.dequeue();
             ++active;
-            QNetworkRequest req{QUrl(url)};
+            QNetworkRequest req{QUrl(task.url)};
             req.setHeader(QNetworkRequest::UserAgentHeader, "Mozilla/5.0 (educational project)");
             req.setTransferTimeout(15000);
             QNetworkReply *r = mgr.get(req);
-            QObject::connect(r, &QNetworkReply::finished, r, [&, r, url]() {
+            QObject::connect(r, &QNetworkReply::finished, r, [&, r, task]() {
                 const auto err = r->error();
                 const QString body = (err == QNetworkReply::NoError)
                     ? QString::fromUtf8(r->readAll())
                     : QString();
                 r->deleteLater();
-                results.append({url, body});
                 --active;
+
+                if (err == QNetworkReply::NoError) {
+                    results.append({task.url, body});
+                } else if (err != QNetworkReply::ContentNotFoundError && task.attempt < kMaxRetries) {
+                    queue.enqueue({task.url, task.attempt + 1});
+                } else {
+                    qWarning() << "Не удалось загрузить:" << task.url << err;
+                    results.append({task.url, QString()});
+                }
+
                 if (!queue.isEmpty()) {
-                    QThread::msleep(80);
-                    self(self);
+                    QTimer::singleShot(80, &loop, [&]() { self(self); });
                 } else if (active == 0) {
                     loop.quit();
                 }
@@ -93,9 +109,28 @@ static QString decode(QString s) {
         {"&nbsp;", " "}, {"&quot;", "\""}, {"&laquo;", "«"}, {"&raquo;", "»"},
         {"&ndash;", "–"}, {"&mdash;", "—"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&amp;", "&"}};
     for (const auto &e : named) s.replace(e.first, e.second);
-    const auto num = re(R"~(&#(\d+);)~");
-    for (auto m = num.match(s); m.hasMatch(); m = num.match(s))
-        s.replace(m.capturedStart(), m.capturedLength(), QChar(m.captured(1).toInt()));
+
+    auto codePointToString = [](uint cp) -> QString {
+        if (cp == 0 || cp > 0x10FFFF)
+            return {};
+        const char32_t ucs4 = static_cast<char32_t>(cp);
+        return QString::fromUcs4(&ucs4, 1);
+    };
+
+    static const auto dec = re(R"~(&#(\d+);)~");
+    for (auto m = dec.match(s); m.hasMatch(); m = dec.match(s)) {
+        bool ok = false;
+        const uint cp = m.captured(1).toUInt(&ok, 10);
+        s.replace(m.capturedStart(), m.capturedLength(), ok ? codePointToString(cp) : QString());
+    }
+
+    static const auto hex = re(R"~(&#x([0-9a-f]+);)~");
+    for (auto m = hex.match(s); m.hasMatch(); m = hex.match(s)) {
+        bool ok = false;
+        const uint cp = m.captured(1).toUInt(&ok, 16);
+        s.replace(m.capturedStart(), m.capturedLength(), ok ? codePointToString(cp) : QString());
+    }
+
     return s;
 }
 
@@ -212,7 +247,7 @@ static void saveProgramHtml(const QString &id, int institution, const QString &u
     }
 }
 
-static void parseInstitution(QNetworkAccessManager &mgr, const QString &id,
+static void parseInstitution(QSqlDatabase &db, QNetworkAccessManager &mgr, const QString &id,
                              const QString &kind, const QString &region,
                              QSet<QString> &seenSpecs) {
     const QString url = BASE + "/zavedenie/id/" + id;
@@ -221,10 +256,6 @@ static void parseInstitution(QNetworkAccessManager &mgr, const QString &id,
     const QString main = mainPart(html);
     const QString text = toText(main);
     const QString name = toText(re(R"~(<h1[^>]*>(.*?)</h1>)~").match(main).captured(1));
-
-    run("INSERT OR REPLACE INTO institutions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        {id.toInt(), name, kind, region, field(text, "Адрес"), field(text, "Телефон"),
-         field(text, "E-mail"), field(text, "Аббревиатура"), field(text, "Сайт"), text, url});
 
     QStringList subUrls;
     QList<const char *> subTypes;
@@ -247,6 +278,14 @@ static void parseInstitution(QNetworkAccessManager &mgr, const QString &id,
     for (const auto &pair : fetchMany(batchUrls)) {
         if (!pair.second.isEmpty()) fetched.insert(pair.first, pair.second);
     }
+
+    // Фиксируем каждое учебное заведение в отдельной транзакции,
+    // чтобы прогресс не терялся при обрыве соединения.
+    db.transaction();
+
+    run("INSERT OR REPLACE INTO institutions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        {id.toInt(), name, kind, region, field(text, "Адрес"), field(text, "Телефон"),
+         field(text, "E-mail"), field(text, "Аббревиатура"), field(text, "Сайт"), text, url});
 
     for (int i = 0; i < subUrls.size(); ++i) {
         const QString page = fetched.value(subUrls[i]);
@@ -279,12 +318,14 @@ static void parseInstitution(QNetworkAccessManager &mgr, const QString &id,
             saveSpecialityHtml(specIds[i], specFetched.value(specUrls[i]));
         }
     }
+
+    db.commit();
 }
 
 int main(int argc, char *argv[]) {
 #ifdef Q_OS_WIN
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(1251);
+    SetConsoleCP(1251);
 #endif
     qputenv("QT_MESSAGE_PATTERN", "%{message}");
 
@@ -311,15 +352,31 @@ int main(int argc, char *argv[]) {
         "CREATE TABLE IF NOT EXISTS specialities(id INTEGER PRIMARY KEY, name TEXT,"
         " description TEXT)",
         "CREATE TABLE IF NOT EXISTS program_specialities(program_id INTEGER,"
-        " speciality_id INTEGER, PRIMARY KEY(program_id, speciality_id))"})
+        " speciality_id INTEGER, PRIMARY KEY(program_id, speciality_id))",
+        "CREATE INDEX IF NOT EXISTS idx_institutions_kind_region ON institutions(kind, region)",
+        "CREATE INDEX IF NOT EXISTS idx_programs_institution ON programs(institution_id)",
+        "CREATE INDEX IF NOT EXISTS idx_scores_program ON scores(program_id)"})
         if (!run(sql)) return 1;
 
     const int limit = argc > 1 ? QString(argv[1]).toInt() : 0;
     QSet<QString> seenInsts;
     QSet<QString> seenSpecs;
+
+    // Докачка: пропускаем заведения и специальности, которые уже сохранены в БД
+    {
+        QSqlQuery q("SELECT id FROM institutions");
+        while (q.next()) seenInsts.insert(q.value(0).toString());
+    }
+    {
+        QSqlQuery q("SELECT id FROM specialities");
+        while (q.next()) seenSpecs.insert(q.value(0).toString());
+    }
+    if (!seenInsts.isEmpty()) {
+        qInfo() << "Уже в базе заведений:" << seenInsts.size() << "- продолжаем докачку...";
+    }
+
     QNetworkAccessManager listMgr;
 
-    db.transaction();
     for (const QString kind : {"vuz", "suz", "ptu", "kad"}) {
         for (const QString region : {"brest", "vitebsk", "gomel", "grodno",
                                      "minsk", "minskaya", "mogilev"}) {
@@ -328,16 +385,16 @@ int main(int argc, char *argv[]) {
             for (const QString &id : linkIds(list, "zavedenie")) {
                 if (seenInsts.contains(id)) continue;
                 seenInsts.insert(id);
-                parseInstitution(listMgr, id, kind, region, seenSpecs);
+                parseInstitution(db, listMgr, id, kind, region, seenSpecs);
                 if (limit > 0 && seenInsts.size() >= limit) {
-                    db.commit();
+                    qInfo() << "Готово (лимит), заведений:" << seenInsts.size();
                     return 0;
                 }
             }
         }
     }
-    db.commit();
 
+    db.close();
     qInfo() << "Готово, заведений:" << seenInsts.size();
     return 0;
 }

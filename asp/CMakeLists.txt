@@ -20,31 +20,37 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/importedcontent/CMakeLists.txt")
 endif()
 
 qt_add_executable(appasp
-        main.cpp
+    main.cpp
 )
 
 qt_add_qml_module(appasp
-        URI asp
-        QML_FILES
+    URI asp
+    QML_FILES
         Main.qml
-        SOURCES
+    SOURCES
         applicant.h
         applicant.cpp
         constants.h
+        education.h
+        admissionmatcher.h
+        admissionmatcher.cpp
         irecommendationservice.h
         mockrecommendationservice.h
         mockrecommendationservice.cpp
+        sqliterecommendationservice.h
+        sqliterecommendationservice.cpp
+        profilestorage.h
 )
 
 set_target_properties(appasp PROPERTIES
-        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-        MACOSX_BUNDLE TRUE
-        WIN32_EXECUTABLE TRUE
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    MACOSX_BUNDLE TRUE
+    WIN32_EXECUTABLE TRUE
 )
 
 target_link_libraries(appasp
-        PRIVATE
+    PRIVATE
         Qt6::Core
         Qt6::Quick
         Qt6::Network
@@ -52,17 +58,17 @@ target_link_libraries(appasp
 )
 
 install(TARGETS appasp
-        BUNDLE DESTINATION .
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    BUNDLE DESTINATION .
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 add_executable(parser
-        parser.cpp
+    parser.cpp
 )
 
 target_link_libraries(parser
-        PRIVATE
+    PRIVATE
         Qt6::Core
         Qt6::Network
         Qt6::Sql
@@ -75,18 +81,18 @@ if(WIN32)
 
     if(WINDEPLOYQT_EXECUTABLE)
         add_custom_command(TARGET appasp POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E env PATH="${_qt_bin_dir}"
-                "${WINDEPLOYQT_EXECUTABLE}"
+            COMMAND "${WINDEPLOYQT_EXECUTABLE}"
+                --no-translations
                 --qmldir "${CMAKE_CURRENT_SOURCE_DIR}"
                 "$<TARGET_FILE:appasp>"
-                COMMENT "Deploying Qt dependencies for appasp..."
+            COMMENT "Deploying Qt dependencies for appasp..."
         )
 
         add_custom_command(TARGET parser POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E env PATH="${_qt_bin_dir}"
-                "${WINDEPLOYQT_EXECUTABLE}"
+            COMMAND "${WINDEPLOYQT_EXECUTABLE}"
+                --no-translations
                 "$<TARGET_FILE:parser>"
-                COMMENT "Deploying Qt dependencies for parser..."
+            COMMENT "Deploying Qt dependencies for parser..."
         )
     endif()
 endif()
