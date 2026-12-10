@@ -3,15 +3,14 @@
 #include <QQmlContext>
 
 #include "constants.h"
-#include "mockrecommendationservice.h"
+#include "sqliterecommendationservice.h"
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
 
-    // Точка интеграции: для перехода на реальный сервер замените
-    // MockRecommendationService на свою реализацию IRecommendationService.
-    MockRecommendationService recommendationService;
+    // Основной сервис рекомендаций, читающий SQLite-базу kudapostupat.db
+    SqliteRecommendationService recommendationService;
     recommendationService.setEndpoint(AppConstants::configuredApiEndpoint());
 
     QQmlApplicationEngine engine;
